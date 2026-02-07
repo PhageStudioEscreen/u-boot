@@ -1,0 +1,95 @@
+/*
+ * SPDX-License-Identifier:     GPL-2.0+
+ *
+ * (C) Copyright 2023 Rockchip Electronics Co., Ltd
+ */
+
+/dts-v1/;
+#include "rk3506.dtsi"
+#include "rk3506-pgs.dtsi"
+#include <dt-bindings/input/input.h>
+
+/ {
+    model = "PhageStudio EScreen 1.91";
+    compatible = "rockchip,rk3506-evb", "rockchip,rk3506";
+
+    gpio-keys {
+        u-boot,dm-spl;
+		compatible = "gpio-keys";
+        pinctrl-names = "default";
+        pinctrl-0 = <&mute_key_pin>;
+		status = "okay";
+
+		mute-key {
+            u-boot,dm-spl;
+			linux,code = <KEY_MUTE>;
+			label = "mute";
+			gpios = <&gpio0 RK_PB3 GPIO_ACTIVE_LOW>;
+			debounce-interval = <5>;
+		};
+	};
+
+    adc-keys0 {
+        compatible = "adc-keys";
+        io-channels = <&saradc 0>;
+        io-channel-names = "buttons";
+        keyup-threshold-microvolt = <1800000>;
+        u-boot,dm-spl;
+        status = "okay";
+
+        menu-key {
+            u-boot,dm-spl;
+            linux,code = <KEY_MENU>;
+            label = "menu";
+            press-threshold-microvolt = <18000>;
+        };
+    };
+ 
+    adc-keys1 {
+        compatible = "adc-keys";
+        io-channels = <&saradc 1>;
+        io-channel-names = "buttons";
+        keyup-threshold-microvolt = <1800000>;
+        u-boot,dm-spl;
+        status = "okay";
+
+        volumeup-key {
+            u-boot,dm-spl;
+            linux,code = <KEY_VOLUMEUP>;
+            label = "volume up";
+            press-threshold-microvolt = <900000>;
+        };
+
+        volumedown-key {
+            u-boot,dm-spl;
+            linux,code = <KEY_VOLUMEDOWN>;
+            label = "volume down";
+            press-threshold-microvolt = <18000>;
+        };
+    };
+
+    leds {
+        compatible = "gpio-leds";
+        pinctrl-names = "default";
+        pinctrl-0 = <&leds_pins>;
+
+        module_led {
+            label = "module_led";
+            gpios = <&gpio0 RK_PD0 GPIO_ACTIVE_HIGH>;
+            linux,default-trigger = "heartbeat";
+        };
+    };
+};
+
+&pinctrl {
+    leds_pins:led_pins@0 {
+        rockchip,pins =
+            <RK_GPIO0 RK_PD0 RK_FUNC_GPIO &pcfg_pull_none>;
+    };
+
+    mute_key_pin: mute-key-pin@0 {
+        u-boot,dm-spl;
+        rockchip,pins =
+            <RK_GPIO0 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>;
+    };
+};
