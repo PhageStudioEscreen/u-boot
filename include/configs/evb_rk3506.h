@@ -19,8 +19,25 @@
 
 #define CONFIG_SYS_MMC_ENV_DEV		0
 
+/*
+ * Bootargs setup based on boot device type
+ * - Base bootargs from device tree (without root=)
+ * - U-Boot detects boot device and adds root= dynamically
+ * - All rootfs parameters are parsed from partition table
+ */
+#undef CONFIG_EXTRA_ENV_SETTINGS
+#define CONFIG_EXTRA_ENV_SETTINGS \
+	ENV_MEM_LAYOUT_SETTINGS \
+	"partitions=" PARTS_RKIMG \
+	ROCKCHIP_DEVICE_SETTINGS \
+	RKIMG_DET_BOOTDEV \
+	BOOTENV
+
 #undef CONFIG_BOOTCOMMAND
-#define CONFIG_BOOTCOMMAND RKIMG_BOOTCOMMAND
+#define CONFIG_BOOTCOMMAND \
+	"run rkimg_bootdev; " \
+	RKIMG_BOOTCOMMAND
+
 #endif
 
 #endif /* __CONFIGS_RK3506_EVB_H */
