@@ -53,8 +53,10 @@
 #include <asm/arch/resource_img.h>
 #include <asm/arch/rk_atags.h>
 #include <asm/arch/vendor.h>
+#include <part.h>
+#include <part_efi.h>
+#include <environment.h>
 #ifdef CONFIG_ROCKCHIP_EINK_DISPLAY
-#include <rk_eink.h>
 #endif
 #ifdef CONFIG_ROCKCHIP_MINIDUMP
 #include <rk_mini_dump.h>
@@ -451,8 +453,160 @@ static void scan_run_cmd(void)
 	}
 }
 
+/* Forward declarations */
+static int find_rootfs_mtd_index(void);
+static int find_rootfs_blk_index(void);
+
+/*
+ * Expand the last GPT partition to fill the whole disk
+ * Only runs once, uses a marker env var to avoid re-expanding
+ */
+static void expand_last_gpt_partition(void)
+{
+	struct blk_desc *dev_desc;
+	disk_partition_t *parts = NULL;
+	gpt_header *gpt_h = NULL;
+	gpt_entry *gpt_entries = NULL;
+	char disk_guid[UUID_STR_LEN + 1];
+	int parts_count = 0, i;
+	lbaint_t disk_blocks, last_end = 0;
+	u64 last_attr = 0;
+	int ret;
+
+	/* Get boot device */
+	dev_desc = rockchip_get_bootdev();
+	if (!dev_desc)
+		return;
+
+	/* Only expand on mmc devices (SD/eMMC) */
+	if (dev_desc->if_type != IF_TYPE_MMC)
+		return;
+
+	/* Check marker */
+	if (env_get("gpt_expanded"))
+		return;
+
+	disk_blocks = dev_desc->lba;
+
+	/* Allocate partition array (DMA aligned for blk_dread safety) */
+	parts = memalign(ARCH_DMA_MINALIGN,
+			 CONFIG_EFI_PARTITION_ENTRIES_NUMBERS * sizeof(disk_partition_t));
+	if (!parts)
+		return;
+
+	/* Read all partition info */
+	memset(parts, 0, CONFIG_EFI_PARTITION_ENTRIES_NUMBERS * sizeof(disk_partition_t));
+	for (i = 0; i < CONFIG_EFI_PARTITION_ENTRIES_NUMBERS; i++) {
+		ret = part_get_info(dev_desc, i + 1, &parts[i]);
+		if (ret)
+			break;
+		parts_count++;
+	}
+	if (parts_count <= 0) {
+		free(parts);
+		return;
+	}
+
+	/* Read GPT header - allocate a full block to avoid DMA overflow */
+	gpt_h = memalign(ARCH_DMA_MINALIGN, dev_desc->blksz);
+	if (!gpt_h) {
+		free(parts);
+		return;
+	}
+	ret = blk_dread(dev_desc, 1, 1, gpt_h);
+	if (ret != 1) {
+		printf("Failed to read GPT header\n");
+		free(gpt_h);
+		free(parts);
+		return;
+	}
+
+	/* Read GPT partition entries to check grow attribute (bit 48)
+	 * Buffer must be DMA aligned for blk_dread */
+	gpt_entries = memalign(ARCH_DMA_MINALIGN,
+			     GPT_ENTRY_NUMBERS * sizeof(gpt_entry));
+	if (!gpt_entries) {
+		free(gpt_h);
+		free(parts);
+		return;
+	}
+	ret = blk_dread(dev_desc, le64_to_cpu(gpt_h->partition_entry_lba),
+			 GPT_ENTRY_NUMBERS * sizeof(gpt_entry) / dev_desc->blksz,
+			 gpt_entries);
+	if (ret <= 0) {
+		printf("Failed to read GPT partition entries\n");
+		free(gpt_entries);
+		free(gpt_h);
+		free(parts);
+		return;
+	}
+
+	/* Check last partition grow attribute (bit 48 set = grow) */
+	last_attr = le64_to_cpu(gpt_entries[parts_count - 1].attributes.raw);
+	free(gpt_entries);
+	if (!(last_attr & (1ULL << 48))) {
+		printf("Last partition is not marked as grow, skip\n");
+		free(gpt_h);
+		free(parts);
+		return;
+	}
+
+	/* Find last partition end */
+	for (i = 0; i < parts_count; i++) {
+		if (parts[i].start + parts[i].size > last_end)
+			last_end = parts[i].start + parts[i].size;
+	}
+
+	/* If partition already fills disk (within 1MB), skip */
+	if (disk_blocks - last_end < (1024 * 1024 / dev_desc->blksz)) {
+		free(gpt_h);
+		free(parts);
+		return;
+	}
+
+	printf("Expanding last GPT partition to fill disk...\n");
+
+	uuid_bin_to_str(gpt_h->disk_guid.b, disk_guid, UUID_STR_FORMAT_GUID);
+
+	/* Set last partition size to 0 to auto-extend to disk end
+	 * Keep start unchanged, gpt_fill_pte() will extend size=0
+	 * partition to last_usable_lba for the final partition
+	 */
+	parts[parts_count - 1].size = 0;
+
+	/* Restore GPT with expanded last partition */
+	ret = gpt_restore(dev_desc, disk_guid, parts, parts_count);
+	if (ret) {
+		printf("Failed to expand GPT partition: %d\n", ret);
+	} else {
+		printf("GPT partition expanded successfully\n");
+		env_set("gpt_expanded", "1");
+		env_save();
+	}
+
+	free(gpt_h);
+	free(parts);
+}
+
+
+
+
 int board_late_init(void)
 {
+	/* Parse mtdparts to find rootfs partition index */
+	{
+		int mtd_idx = find_rootfs_mtd_index();
+		if (mtd_idx >= 0) {
+			char mtd_str[4];
+			sprintf(mtd_str, "%d", mtd_idx);
+			env_set("rootfs_mtd", mtd_str);
+			printf("rootfs_mtd=%s (from mtdparts)\n", mtd_str);
+		}
+	}
+
+	/* Expand last GPT partition if needed (SD/eMMC only) */
+	expand_last_gpt_partition();
+
 #ifdef CONFIG_ROCKCHIP_SET_ETHADDR
 	rockchip_set_ethaddr();
 #endif
@@ -1328,8 +1482,164 @@ static void bootargs_add_android(bool verbose)
 #endif
 }
 
+/*
+ * Match a partition name that represents the rootfs in an
+ * mtdparts/blkdevparts string, i.e. "(rootfs)" or "(rootfs:grow)"
+ * (the ":grow" suffix is appended by partition-helper for the
+ * last grow partition).
+ */
+static bool is_rootfs_part(const char *p)
+{
+	return strncmp(p, "(rootfs", 7) == 0 &&
+	       (p[7] == ')' || p[7] == ':');
+}
+
+/*
+ * Match a partition name from the partition table (GPT), where
+ * the name may be "rootfs" or "rootfs:grow".
+ */
+static bool is_rootfs_name(const char *name)
+{
+	if (strncmp(name, "rootfs", 6) != 0)
+		return false;
+	return name[6] == '\0' || name[6] == ':';
+}
+
+/*
+ * Get the mtdparts partition table string.
+ *
+ * The rkparm partition driver injects "mtdparts=..." from the
+ * parameter.txt CMDLINE into the bootargs env, so fall back to
+ * extracting it from there when the mtdparts env is not set
+ * (e.g. when CONFIG_ENVF is disabled).
+ */
+static const char *get_mtdparts(void)
+{
+	const char *p = env_get("mtdparts");
+	if (p)
+		return p;
+
+	p = env_get("bootargs");
+	if (!p)
+		return NULL;
+
+	p = strstr(p, "mtdparts=");
+	return p ? p + strlen("mtdparts=") : NULL;
+}
+
+/*
+ * Parse mtdparts to find rootfs partition index
+ * Format: mtdparts=spi-nand0:0x400000@0x400000(uboot),0xc00000@0x800000(boot),0xdf60000@0x2000000(rootfs)
+ * Returns: partition index (0-based) or -1 if not found
+ */
+static int find_rootfs_mtd_index(void)
+{
+	const char *mtdparts = get_mtdparts();
+	int index = 0;
+
+	if (!mtdparts)
+		return -1;
+
+	/* Skip to first partition after ':' */
+	mtdparts = strchr(mtdparts, ':');
+	if (!mtdparts)
+		return -1;
+	mtdparts++;
+
+	/* Count partitions until we find (rootfs) */
+	while (*mtdparts) {
+		if (is_rootfs_part(mtdparts))
+			return index;
+		if (*mtdparts == ',')
+			index++;
+		mtdparts++;
+	}
+
+	return -1;
+}
+
+/*
+ * Find rootfs partition number (1-based for mmcblk0pN).
+ *
+ * Priority:
+ *  1. GPT partition table of the boot device (eMMC/SD) - match by name
+ *  2. blkdevparts env (Rockchip legacy)
+ *  3. mtdparts env / extracted from bootargs (rk29xxnand format)
+ */
+static int find_rootfs_blk_index(void)
+{
+	/* Prefer the real partition table (eMMC/SD use GPT) */
+	{
+		struct blk_desc *dev_desc = rockchip_get_bootdev();
+		if (dev_desc) {
+			disk_partition_t part;
+			int i;
+
+			for (i = 1; ; i++) {
+				if (part_get_info(dev_desc, i, &part))
+					break;
+				if (is_rootfs_name((const char *)part.name))
+					return i;
+			}
+		}
+	}
+
+	/* Fallback: blkdevparts env */
+	{
+		const char *blkdevparts = env_get("blkdevparts");
+		if (blkdevparts) {
+			const char *p = strchr(blkdevparts, ':');
+			int index = 1;  /* 1-based for mmcblk0pN */
+
+			if (p) {
+				p++;
+				while (*p) {
+					if (is_rootfs_part(p))
+						return index;
+					if (*p == ',')
+						index++;
+					p++;
+				}
+			}
+		}
+	}
+
+	/* Fallback: mtdparts (rk29xxnand format) */
+	{
+		const char *mtdparts = get_mtdparts();
+		if (mtdparts) {
+			const char *p = strchr(mtdparts, ':');
+			int index = 1;  /* 1-based for mmcblk0pN */
+
+			if (p) {
+				p++;
+				while (*p) {
+					if (is_rootfs_part(p))
+						return index;
+					if (*p == ',')
+						index++;
+					p++;
+				}
+			}
+		}
+	}
+
+	return -1;
+}
 static void bootargs_add_partition(bool verbose)
 {
+	/* Parse mtdparts to find rootfs partition index and set rootfs_mtd */
+	{
+		int mtd_idx = find_rootfs_mtd_index();
+		if (mtd_idx >= 0) {
+			char mtd_str[4];
+			sprintf(mtd_str, "%d", mtd_idx);
+			env_set("rootfs_mtd", mtd_str);
+			if (verbose)
+				printf("## rootfs_mtd: %s\n\n", mtd_str);
+		}
+	}
+
 #if defined(CONFIG_ENVF) || defined(CONFIG_ENV_PARTITION)
 	char *part_type[] = { "mtdparts", "blkdevparts" };
 	char *part_list;
@@ -1354,14 +1664,17 @@ static void bootargs_add_partition(bool verbose)
 		if (verbose)
 			printf("## parts: %s\n\n", part_list);
 	}
-
-	env = env_get("sys_bootargs");
-	if (env) {
-		env_update("bootargs", env);
-		if (verbose)
-			printf("## sys_bootargs: %s\n\n", env);
-	}
 #endif
+
+	/* sys_bootargs: always process, not conditional on CONFIG_ENVF */
+	{
+		char *sys_bootargs_env = env_get("sys_bootargs");
+		if (sys_bootargs_env) {
+			env_update("bootargs", sys_bootargs_env);
+			if (verbose)
+				printf("## sys_bootargs: %s\n\n", sys_bootargs_env);
+		}
+	}
 
 #ifdef CONFIG_MTD_BLK
 	if (!env_get("mtdparts")) {
@@ -1410,17 +1723,73 @@ static void bootargs_add_dtb_dtbo(void *fdt, bool verbose)
 	}
 }
 
+/*
+ * Dynamic rootfs bootargs based on boot device type
+ * - MMC/eMMC: dynamically parsed partition number
+ * - NAND/MTD: dynamically parsed mtd index
+ */
+static void bootargs_add_rootfs(bool verbose)
+{
+	const char *devtype = env_get("devtype");
+	char rootargs[256];
+	int idx;
+
+	if (!devtype) {
+		if (verbose)
+			printf("## rootfs: devtype not set, skip\n\n");
+		return;
+	}
+
+	memset(rootargs, 0, sizeof(rootargs));
+
+	if (strcmp(devtype, "mmc") == 0) {
+		/* MMC/eMMC: dynamically parse partition number */
+		idx = find_rootfs_blk_index();
+		if (idx > 0)
+			snprintf(rootargs, sizeof(rootargs),
+				 "root=/dev/mmcblk0p%d rootfstype=ext4 rootwait",
+				 idx);
+		else
+			snprintf(rootargs, sizeof(rootargs),
+				 "root=/dev/mmcblk0p3 rootfstype=ext4 rootwait");
+	} else if (strcmp(devtype, "spinand") == 0 ||
+		   strcmp(devtype, "mtd") == 0 ||
+		   strcmp(devtype, "spinor") == 0) {
+		/* NAND/MTD: dynamically parse mtd index */
+		idx = find_rootfs_mtd_index();
+		if (idx >= 0)
+			snprintf(rootargs, sizeof(rootargs),
+				 "root=ubi0:rootfs ubi.mtd=%d rootfstype=ubifs rootwait",
+				 idx);
+		else
+			snprintf(rootargs, sizeof(rootargs),
+				 "root=ubi0:rootfs ubi.mtd=2 rootfstype=ubifs rootwait");
+	} else {
+		/* Default: try MMC */
+		idx = find_rootfs_blk_index();
+		if (idx > 0)
+			snprintf(rootargs, sizeof(rootargs),
+				 "root=/dev/mmcblk0p%d rootfstype=ext4 rootwait",
+				 idx);
+	}
+
+	if (rootargs[0]) {
+		env_update("bootargs", rootargs);
+		if (verbose)
+			printf("## rootfs(%s): %s\n\n", devtype, rootargs);
+	}
+}
 char *board_fdt_chosen_bootargs(void *fdt)
 {
 	int verbose = is_hotkey(HK_CMDLINE);
 	const char *bootargs;
 
-	/* debug */
 	hotkey_run(HK_INITCALL);
 	if (verbose)
 		printf("## bootargs(u-boot): %s\n\n", env_get("bootargs"));
 
 	bootargs_add_dtb_dtbo(fdt, verbose);
+	bootargs_add_rootfs(verbose);
 	bootargs_add_partition(verbose);
 	bootargs_add_fwver(verbose);
 	bootargs_add_android(verbose);
