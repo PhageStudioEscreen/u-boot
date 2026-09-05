@@ -1749,9 +1749,11 @@ static void bootargs_add_rootfs(bool verbose)
 			snprintf(rootargs, sizeof(rootargs),
 				 "root=/dev/mmcblk0p%d rootfstype=ext4 rootwait",
 				 idx);
-		else
-			snprintf(rootargs, sizeof(rootargs),
-				 "root=/dev/mmcblk0p3 rootfstype=ext4 rootwait");
+		else {
+			printf("ERROR: rootfs partition not found on %s device, "
+			       "skip adding root= to bootargs\n", devtype);
+			return;
+		}
 	} else if (strcmp(devtype, "spinand") == 0 ||
 		   strcmp(devtype, "mtd") == 0 ||
 		   strcmp(devtype, "spinor") == 0) {
@@ -1761,9 +1763,12 @@ static void bootargs_add_rootfs(bool verbose)
 			snprintf(rootargs, sizeof(rootargs),
 				 "root=ubi0:rootfs ubi.mtd=%d rootfstype=ubifs rootwait",
 				 idx);
-		else
-			snprintf(rootargs, sizeof(rootargs),
-				 "root=ubi0:rootfs ubi.mtd=2 rootfstype=ubifs rootwait");
+		else {
+			printf("ERROR: rootfs partition not found in mtdparts "
+			       "on %s device, skip adding root= to bootargs\n",
+			       devtype);
+			return;
+		}
 	} else {
 		/* Default: try MMC */
 		idx = find_rootfs_blk_index();
@@ -1771,6 +1776,9 @@ static void bootargs_add_rootfs(bool verbose)
 			snprintf(rootargs, sizeof(rootargs),
 				 "root=/dev/mmcblk0p%d rootfstype=ext4 rootwait",
 				 idx);
+		else
+			printf("ERROR: rootfs partition not found on %s device, "
+			       "skip adding root= to bootargs\n", devtype);
 	}
 
 	if (rootargs[0]) {
@@ -1789,8 +1797,13 @@ char *board_fdt_chosen_bootargs(void *fdt)
 		printf("## bootargs(u-boot): %s\n\n", env_get("bootargs"));
 
 	bootargs_add_dtb_dtbo(fdt, verbose);
-	bootargs_add_rootfs(verbose);
+	/*
+	 * Inject mtdparts/blkdevparts first so that bootargs_add_rootfs()
+	 * can resolve the rootfs partition index from the partition table
+	 * (find_rootfs_mtd_index() reads mtdparts from env/bootargs).
+	 */
 	bootargs_add_partition(verbose);
+	bootargs_add_rootfs(verbose);
 	bootargs_add_fwver(verbose);
 	bootargs_add_android(verbose);
 
