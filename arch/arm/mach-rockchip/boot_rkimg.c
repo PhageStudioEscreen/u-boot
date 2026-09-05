@@ -152,8 +152,17 @@ static int get_bootdev_type(void)
 	}
 
 	if (!strcmp(devtype, "mmc")) {
+		struct mmc *mmc;
+
 		type = IF_TYPE_MMC;
-		if (devnum == 1)
+		/*
+		 * RK3506 has only one MMC controller (SDMMC0), and different
+		 * board variants wire it to an SD card slot or eMMC. Report the
+		 * correct storage media by checking the card type instead of
+		 * assuming mmc0 is always eMMC.
+		 */
+		mmc = find_mmc_device(devnum);
+		if (mmc && (mmc->version & SD_VERSION_SD))
 			boot_media = "sd";
 		else
 			boot_media = "emmc";
