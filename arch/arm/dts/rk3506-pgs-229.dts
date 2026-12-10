@@ -1,0 +1,35 @@
+/*
+ * SPDX-License-Identifier:     GPL-2.0+
+ *
+ * (C) Copyright 2024 Rockchip Electronics Co., Ltd
+ * PhageStudio EScreen 2.29 (RK3506G2) - TF card / SDMMC boot.
+ */
+
+/dts-v1/;
+#include "rk3506.dtsi"
+#include "rk3506-u-boot.dtsi"
+#include <dt-bindings/input/input.h>
+
+/ {
+	model = "PhageStudio EScreen 2.29";
+	compatible = "rockchip,rk3506-evb", "rockchip,rk3506";
+};
+
+/*
+ * Storage: TF card boot.
+ *
+ * SPL brings up storage using the U-Boot DTB (see USING_KERNEL_DTB help:
+ * "the uart and emmc will still using U-Boot dtb"). EScreen 1.91
+ * (rk3506-pgs-191.dts) configures the shared &mmc controller for eMMC
+ * (non-removable / supports-emmc / mmc-ddr-1_8v). That is wrong for 229,
+ * which boots from a TF card on the same SDMMC controller. Here the
+ * controller is set up as a removable SD card in high-speed mode, with no
+ * eMMC-only flags.
+ */
+&mmc {
+	u-boot,dm-spl;
+	bus-width = <4>;
+	cap-sd-highspeed;
+	disable-wp;
+	status = "okay";
+};
