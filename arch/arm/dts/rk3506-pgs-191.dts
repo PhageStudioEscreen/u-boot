@@ -1,7 +1,10 @@
 /*
- * SPDX-License-Identifier:     GPL-2.0+
+ * SPDX-License-Identifier: GPL-2.0+
  *
  * (C) Copyright 2023 Rockchip Electronics Co., Ltd
+ * PhageStudio EScreen 1.91 (RK3506G2) - eMMC boot.
+ *
+ * Storage: 4GB eMMC on shared &mmc controller (non-removable / supports-emmc).
  */
 
 /dts-v1/;
@@ -79,6 +82,24 @@
             linux,default-trigger = "heartbeat";
         };
     };
+};
+
+/*
+ * Storage: eMMC boot (EScreen 1.91 has 4GB eMMC on &mmc controller).
+ *
+ * This replaces the eMMC configuration previously in rk3506-pgs.dtsi.
+ * EScreen 2.29 uses a TF card (SDMMC controller) and provides its own
+ * &mmc configuration in rk3506-pgs-229.dts.
+ */
+&mmc {
+    u-boot,dm-spl;
+    mmc-ddr-1_8v;
+    bus-width = <4>;
+    non-removable;
+    supports-emmc;
+    cap-mmc-highspeed;
+    disable-wp;
+    status = "okay";
 };
 
 &pinctrl {
