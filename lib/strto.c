@@ -100,6 +100,8 @@ unsigned long ustrtoul(const char *cp, char **endp, unsigned int base)
 				(*endp) += 3;
 			else
 				(*endp) += 2;
+		} else {
+			(*endp) += 1;
 		}
 	}
 	return result;
@@ -123,6 +125,8 @@ unsigned long long ustrtoull(const char *cp, char **endp, unsigned int base)
 				(*endp) += 3;
 			else
 				(*endp) += 2;
+		} else {
+			(*endp) += 1;
 		}
 	}
 	return result;

@@ -21,6 +21,7 @@
 #include <linux/usb/gadget.h>
 #include <linux/usb/composite.h>
 #include <linux/compiler.h>
+#include <linux/libfdt.h>
 #include <u-boot/sha256.h>
 #include <version.h>
 #include <g_dnl.h>
@@ -549,6 +550,21 @@ int __weak fb_set_reboot_flag(void)
 	return -ENOSYS;
 }
 
+int __weak fb_set_reboot_loader_flag(void)
+{
+	return -ENOSYS;
+}
+
+int __weak fb_set_reboot_bootrom_flag(void)
+{
+	return -ENOSYS;
+}
+
+int __weak fb_set_reboot_uboot_flag(void)
+{
+	return -ENOSYS;
+}
+
 static void cb_reboot(struct usb_ep *ep, struct usb_request *req)
 {
 	char *cmd = req->buf;
@@ -664,9 +680,21 @@ static int fb_read_var(char *cmd, char *response,
 	case FB_BASEBAND_VERSION:
 		fb_add_string(response, chars_left, "N/A", NULL);
 		break;
-	case FB_PRODUCT:
+	case FB_PRODUCT: {
+#ifdef CONFIG_OF_CONTROL
+		DECLARE_GLOBAL_DATA_PTR;
+		const char *model;
+
+		model = fdt_getprop(gd->fdt_blob, 0, "model", NULL);
+		if (model)
+			fb_add_string(response, chars_left, model, NULL);
+		else
+			fb_add_string(response, chars_left, CONFIG_SYS_BOARD, NULL);
+#else
 		fb_add_string(response, chars_left, CONFIG_SYS_BOARD, NULL);
+#endif
 		break;
+	}
 	case FB_SERIAL_NO:
 		s = env_get("serial#");
 		if (s)
@@ -2280,6 +2308,30 @@ static void cb_oem(struct usb_ep *ep, struct usb_request *req)
 #else
 		fastboot_tx_write_str("FAILnot implemented");
 #endif
+	} else if (strncmp("reboot-bootrom", cmd + 4, 14) == 0) {
+		if (fb_set_reboot_bootrom_flag()) {
+			fastboot_tx_write_str("FAILCannot set reboot bootrom flag");
+			return;
+		} else {
+			fastboot_func->in_req->complete = compl_do_reset;
+			fastboot_tx_write_str("OKAY");
+		}
+	} else if (strncmp("reboot-loader", cmd + 4, 13) == 0) {
+		if (fb_set_reboot_loader_flag()) {
+			fastboot_tx_write_str("FAILCannot set reboot loader flag");
+			return;
+		} else {
+			fastboot_func->in_req->complete = compl_do_reset;
+			fastboot_tx_write_str("OKAY");
+		}
+	} else if (strncmp("reboot-uboot", cmd + 4, 13) == 0) {
+		if (fb_set_reboot_uboot_flag()) {
+			fastboot_tx_write_str("FAILCannot set reboot uboot flag");
+			return;
+		} else {
+			fastboot_func->in_req->complete = compl_do_reset;
+			fastboot_tx_write_str("OKAY");
+		}
 	} else {
 		fastboot_tx_write_str("FAILunknown oem command");
 	}

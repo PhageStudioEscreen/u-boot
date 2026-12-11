@@ -252,6 +252,30 @@ int fb_set_reboot_flag(void)
 
 	return 0;
 }
+
+int fb_set_reboot_bootrom_flag(void)
+{
+	printf("Setting reboot to bootrom flag ...\n");
+	writel(BOOT_BROM_DOWNLOAD, CONFIG_ROCKCHIP_BOOT_MODE_REG);
+
+	return 0;
+}
+
+int fb_set_reboot_loader_flag(void)
+{
+	printf("Setting reboot to loader flag ...\n");
+	writel(BOOT_LOADER, CONFIG_ROCKCHIP_BOOT_MODE_REG);
+
+	return 0;
+}
+
+int fb_set_reboot_uboot_flag(void)
+{
+	printf("Setting reboot to uboot flag ...\n");
+	writel(BOOT_TO_UBOOT, CONFIG_ROCKCHIP_BOOT_MODE_REG);
+
+	return 0;
+}
 #endif
 
 #ifdef CONFIG_ROCKCHIP_USB_BOOT

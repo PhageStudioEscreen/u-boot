@@ -81,11 +81,13 @@
 #undef RKIMG_BOOTCOMMAND
 #ifdef CONFIG_FIT_SIGNATURE
 #define RKIMG_BOOTCOMMAND		\
-	"boot_fit;"
+	"boot_fit;"					\
+	"fastboot usb 0;"
 #else
 #define RKIMG_BOOTCOMMAND		\
-	"boot_fit;"			\
-	"boot_android ${devtype} ${devnum};"
+	"boot_fit;"					\
+	"boot_android ${devtype} ${devnum};" \
+	"fastboot usb 0;"
 #endif
 
 #endif

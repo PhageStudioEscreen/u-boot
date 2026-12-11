@@ -344,20 +344,25 @@ void setup_download_mode(void)
 	if (rockchip_dnl_key_pressed() || is_hotkey(HK_ROCKUSB_DNL)) {
 		printf("download %skey pressed... ",
 		       is_hotkey(HK_ROCKUSB_DNL) ? "hot" : "");
-#ifdef CONFIG_CMD_ROCKUSB
+#if (defined(CONFIG_CMD_ROCKUSB) || defined(CONFIG_USB_GADGET_DOWNLOAD))
 		vbus = rockchip_u2phy_vbus_detect();
 #endif
 		if (vbus > 0) {
-			printf("%sentering download mode...\n",
+#if defined(CONFIG_USB_GADGET_DOWNLOAD)
+			printf("entering fastboot mode!\n");
+			/* try rockusb download and brom download */
+			run_command("fastboot usb 0;", 0);
+#else
+			printf("%sentering download mode!\n",
 			       IS_ENABLED(CONFIG_CMD_ROCKUSB) ?
 			       "" : "no rockusb, ");
 
 			/* try rockusb download and brom download */
 			run_command("download", 0);
-		} else {
-			printf("entering recovery mode!\n");
-			env_set("reboot_mode", "recovery-key");
+#endif
 		}
+		printf("entering recovery mode!\n");
+		env_set("reboot_mode", "recovery-key");
 	} else if (is_hotkey(HK_FASTBOOT)) {
 		env_set("reboot_mode", "fastboot");
 	}
