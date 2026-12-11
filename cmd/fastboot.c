@@ -14,6 +14,8 @@
 #include <net.h>
 #include <usb.h>
 #include <sysmem.h>
+#include <boot_rkimg.h>
+#include <video_rockchip.h>
 
 static int do_fastboot(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 {
@@ -75,6 +77,12 @@ static int do_fastboot(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 
 	printf("OK\n");
 
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) {
+			rockchip_show_bmp("logo_fastboot.bmp");
+		}
+#endif
+
 	while (1) {
 		if (g_dnl_detach())
 			break;
@@ -82,6 +90,12 @@ static int do_fastboot(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 			break;
 		usb_gadget_handle_interrupts(controller_index);
 	}
+
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) {
+			rockchip_show_bmp("logo_uboot.bmp");
+		}
+#endif
 
 	ret = CMD_RET_SUCCESS;
 

@@ -15,6 +15,8 @@
 #include <usb.h>
 #include <usb_mass_storage.h>
 #include <rockusb.h>
+#include <boot_rkimg.h>
+#include <video_rockchip.h>
 
 static struct rockusb rkusb;
 static struct rockusb *g_rkusb;
@@ -245,6 +247,12 @@ static int do_rkusb(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
 	if (rc < 0)
 		return CMD_RET_FAILURE;
 
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) {
+			rockchip_show_bmp("logo_loader.bmp");
+		}
+#endif
+
 	if (g_rkusb->ums[0].block_dev.if_type == IF_TYPE_MTD &&
 	    g_rkusb->ums[0].block_dev.devnum == BLK_MTD_NAND) {
 #ifdef CONFIG_CMD_GO
@@ -375,6 +383,12 @@ cleanup_board:
 	usb_gadget_release(controller_index);
 cleanup_rkusb:
 	rkusb_fini();
+
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) {
+			rockchip_show_bmp("logo_error.bmp");
+		}
+#endif
 
 	return rc;
 }
