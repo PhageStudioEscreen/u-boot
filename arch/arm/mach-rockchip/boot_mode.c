@@ -6,6 +6,7 @@
 
 #include <common.h>
 #include <boot_rkimg.h>
+#include <video_rockchip.h>
 #include <malloc.h>
 #include <asm/io.h>
 #include <asm/arch/boot_mode.h>
@@ -206,6 +207,11 @@ int rockchip_get_boot_mode(void)
 			printf("boot mode: quiescent\n");
 			boot_mode[PL] = BOOT_MODE_QUIESCENT;
 			break;
+		case BOOT_TO_UBOOT:
+			printf("boot mode: uboot\n");
+			boot_mode[PL] = BOOT_MODE_UBOOT_TERMINAL;
+			clear_boot_reg = 1;
+			break;
 		default:
 			printf("boot mode: None\n");
 			boot_mode[PL] = BOOT_MODE_UNDEFINE;
@@ -230,6 +236,8 @@ int rockchip_get_boot_mode(void)
 int setup_boot_mode(void)
 {
 	char env_preboot[256] = {0};
+	
+  	env_set("cli", NULL); /* removed by default */
 
 	switch (rockchip_get_boot_mode()) {
 	case BOOT_MODE_BOOTLOADER:
@@ -262,6 +270,15 @@ int setup_boot_mode(void)
 	case BOOT_MODE_CHARGING:
 		printf("enter charging!\n");
 		env_set("preboot", "setenv preboot; charge");
+		break;
+  	case BOOT_MODE_UBOOT_TERMINAL:
+    	printf("enter uboot!\n");
+    	env_set("cli", "yes");
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) {
+			rockchip_show_bmp("logo_uboot.bmp");
+		}
+#endif
 		break;
 	}
 
