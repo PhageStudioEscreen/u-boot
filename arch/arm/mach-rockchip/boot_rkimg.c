@@ -36,6 +36,7 @@
 #include <linux/list.h>
 #include <u-boot/sha1.h>
 #include <u-boot/sha256.h>
+#include <video_rockchip.h>
 #include <linux/usb/phy-rockchip-usb2.h>
 
 DECLARE_GLOBAL_DATA_PTR;
@@ -308,7 +309,7 @@ void rockchip_set_bootdev(struct blk_desc *desc)
 __weak int rockchip_dnl_key_pressed(void)
 {
 #if defined(CONFIG_DM_KEY)
-	return key_is_pressed(key_read(KEY_MUTE)) || key_is_pressed(key_read(KEY_VOLUMEUP));
+	return key_is_pressed(key_read(KEY_VOLUMEUP));
 
 #elif defined(CONFIG_ADC)
 	const void *blob = gd->fdt_blob;
@@ -340,6 +341,24 @@ void setup_download_mode(void)
 	int vbus = 1; /* Assumed 1 in case of no rockusb */
 
 	boot_devtype_init();
+
+#if defined(CONFIG_DM_KEY)
+	/*
+	 * MUTE key (EScreen panels): stop the boot sequence and drop into
+	 * the u-boot CLI instead of entering download/fastboot mode.
+	 * bootdelay=-1 makes autoboot_command() skip bootcmd, so main_loop()
+	 * falls through to cli_loop().
+	 */
+	if (key_is_pressed(key_read(KEY_MUTE))) {
+		printf("boot key pressed... entering u-boot shell\n");
+		env_set("bootdelay", "-1");
+#ifdef CONFIG_DRM_ROCKCHIP
+		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT)
+			rockchip_show_bmp("logo_uboot.bmp");
+#endif
+		return;
+	}
+#endif
 
 	if (rockchip_dnl_key_pressed() || is_hotkey(HK_ROCKUSB_DNL)) {
 		printf("download %skey pressed... ",
