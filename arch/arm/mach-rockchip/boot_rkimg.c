@@ -344,17 +344,38 @@ void setup_download_mode(void)
 
 #if defined(CONFIG_DM_KEY)
 	/*
-	 * MUTE key (EScreen panels): stop the boot sequence and drop into
-	 * the u-boot CLI instead of entering download/fastboot mode.
-	 * bootdelay=-1 makes autoboot_command() skip bootcmd, so main_loop()
-	 * falls through to cli_loop().
+	 * MUTE key (EScreen panels): enter loader (rockusb) download mode.
+	 *
+	 * The MUTE GPIO is sampled here - the one reliable point in
+	 * board_late_init(), right after boot_devtype_init() and before the
+	 * display/DRM subsystems can disturb the pin.
+	 *
+	 * Do NOT try to request this by writing the boot-mode register: by the
+	 * time setup_download_mode() runs, rockchip_get_boot_mode() has already
+	 * been called once (from the logo/quirks path) and cached its result in
+	 * a static, so a later writel() is ignored by setup_boot_mode(). The
+	 * reliable way is to run the loader download command directly - exactly
+	 * what setup_boot_mode()'s BOOT_MODE_LOADER case does. boot_devtype_init()
+	 * above has already set ${devtype}/${devnum}, so 'download' resolves to
+	 * 'rockusb 0 mmc 0' and falls back to bootrom when the gadget is absent.
+	 *
+	 * Keep bootdelay=-1 so that, if the cable is unplugged or rockusb is
+	 * aborted and control returns here, the board drops to the u-boot CLI
+	 * instead of autobooting the kernel.
 	 */
 	if (key_is_pressed(key_read(KEY_MUTE))) {
-		printf("boot key pressed... entering u-boot shell\n");
+		printf("boot key pressed... entering loader (rockusb) mode\n");
 		env_set("bootdelay", "-1");
-#ifdef CONFIG_DRM_ROCKCHIP
-		if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT)
-			rockchip_show_bmp("logo_uboot.bmp");
+#ifdef CONFIG_CMD_ROCKUSB
+#if defined(CONFIG_USB_GADGET_DOWNLOAD)
+		vbus = rockchip_u2phy_vbus_detect();
+#endif
+		if (vbus > 0)
+			run_command("download", 0);
+		else
+			printf("no USB cable, dropping to u-boot CLI\n");
+#else
+		printf("rockusb not available, dropping to u-boot CLI\n");
 #endif
 		return;
 	}
