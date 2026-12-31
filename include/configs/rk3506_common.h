@@ -79,7 +79,10 @@
 	BOOTENV
 
 #undef RKIMG_BOOTCOMMAND
-#ifdef CONFIG_FIT_SIGNATURE
+#ifdef CONFIG_ESCREEN_BOOT_GUARD
+/* Never try the Android parser after a failed storage integrity check. */
+#define RKIMG_BOOTCOMMAND "boot_fit; download;"
+#elif defined(CONFIG_FIT_SIGNATURE)
 #define RKIMG_BOOTCOMMAND		\
 	"boot_fit;"					\
 	"fastboot usb 0;"

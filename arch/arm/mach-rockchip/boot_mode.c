@@ -38,16 +38,21 @@ static int misc_require_recovery(u32 bcb_offset, int *bcb_recovery_msg)
 	}
 
 	cnt = DIV_ROUND_UP(sizeof(struct bootloader_message), dev_desc->blksz);
+	if (bcb_offset >= part.size || cnt > part.size - bcb_offset)
+		goto unreadable;
 	bmsg = memalign(ARCH_DMA_MINALIGN, cnt * dev_desc->blksz);
+	if (!bmsg)
+		goto unreadable;
 	if (blk_dread(dev_desc, part.start + bcb_offset, cnt, bmsg) != cnt) {
-		recovery = 0;
+		free(bmsg);
+		goto unreadable;
 	} else {
-		recovery = !strcmp(bmsg->command, "boot-recovery");
+		recovery = !strncmp(bmsg->command, "boot-recovery", sizeof(bmsg->command));
 		if (bcb_recovery_msg) {
-			if (!strcmp(bmsg->recovery, "recovery\n--rk_fwupdate\n"))
+			if (!strncmp(bmsg->recovery, "recovery\n--rk_fwupdate\n", sizeof(bmsg->recovery)))
 				*bcb_recovery_msg = BCB_MSG_RECOVERY_RK_FWUPDATE;
-			else if (!strcmp(bmsg->recovery, "recovery\n--factory_mode=whole") ||
-				 !strcmp(bmsg->recovery, "recovery\n--factory_mode=small"))
+			else if (!strncmp(bmsg->recovery, "recovery\n--factory_mode=whole", sizeof(bmsg->recovery)) ||
+				 !strncmp(bmsg->recovery, "recovery\n--factory_mode=small", sizeof(bmsg->recovery)))
 				*bcb_recovery_msg = BCB_MSG_RECOVERY_PCBA;
 		}
 	}
@@ -55,6 +60,13 @@ static int misc_require_recovery(u32 bcb_offset, int *bcb_recovery_msg)
 	free(bmsg);
 out:
 	return recovery;
+unreadable:
+#ifdef CONFIG_ESCREEN_BOOT_GUARD
+	printf("EScreen: misc unreadable, require recovery\n");
+	return 1;
+#else
+	return 0;
+#endif
 }
 
 int get_bcb_recovery_msg(void)

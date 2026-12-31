@@ -916,6 +916,15 @@ config ROCKCHIP_FIT_IMAGE
 	help
 	  This enables loading dtb from fit image.
 
+config ESCREEN_BOOT_GUARD
+	bool "Require a consistent EScreen 1.91 boot set"
+	depends on ROCKCHIP_RK3506 && ROCKCHIP_FIT_IMAGE && !ANDROID_AB
+	select SHA256
+	help
+	  Check the external FIT payloads and ext4 geometry before selecting
+	  the kernel DTB. On recovery-capable layouts require both completion
+	  records. Never fall through to a partially written main system.
+
 config ROCKCHIP_UIMAGE
 	bool "Enable support for legacy uImage"
 	depends on !FIT_SIGNATURE && USING_KERNEL_DTB

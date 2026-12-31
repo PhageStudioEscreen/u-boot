@@ -1344,8 +1344,7 @@ int fit_image_check_hash(const void *fit, int noffset, const void *data,
 		printf("\n");
 
 		*err_msgp = "Bad hash value";
-		// return -1;
-		return 0;
+		return -1;
 	}
 
 #ifdef CONFIG_SPL_BUILD

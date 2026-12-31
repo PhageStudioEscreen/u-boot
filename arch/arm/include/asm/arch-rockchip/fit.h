@@ -9,6 +9,10 @@
 
 #define FIT_I(fmt, args...)	printf("FIT: "fmt, ##args)
 
+#ifdef CONFIG_ESCREEN_BOOT_GUARD
+const char *escreen_boot_target(struct blk_desc *dev_desc, bool recovery);
+#endif
+
 ulong fit_image_get_bootables_size(const void *fit);
 void *fit_image_load_bootables(ulong *size);
 
