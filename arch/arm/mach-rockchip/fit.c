@@ -142,11 +142,16 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
 {
 	__maybe_unused int conf_noffset;
 	disk_partition_t part;
-	char *part_name = PART_BOOT;
+	const char *part_name = PART_BOOT;
 	void *fit, *fdt;
 	int blk_num;
 
-#ifndef CONFIG_ANDROID_AB
+#ifdef CONFIG_ESCREEN_BOOT_GUARD
+	part_name = escreen_boot_target(dev_desc,
+					rockchip_get_boot_mode() == BOOT_MODE_RECOVERY);
+	if (!part_name)
+		return NULL;
+#elif !defined(CONFIG_ANDROID_AB)
 	if (rockchip_get_boot_mode() == BOOT_MODE_RECOVERY)
 		part_name = PART_RECOVERY;
 #endif
@@ -178,6 +183,8 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
 	}
 
 	blk_num = DIV_ROUND_UP(fdt_totalsize(fdt), dev_desc->blksz);
+	free(fdt);
+	fdt = NULL;
 	fit = memalign(ARCH_DMA_MINALIGN, blk_num * dev_desc->blksz);
 	if (!fit) {
 		debug("No memory\n");
@@ -195,8 +202,10 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
 		return fit;
 
 	conf_noffset = fit_conf_get_node(fit, NULL); /* NULL for default conf */
-	if (conf_noffset < 0)
+	if (conf_noffset < 0) {
+		free(fit);
 		goto fail;
+	}
 
 	printf("%s: ", fdt_get_name(fit, conf_noffset, NULL));
 	if (fit_config_verify(fit, conf_noffset)) {
@@ -410,6 +419,7 @@ void *fit_image_load_bootables(ulong *size)
 	}
 
 	*size = fit_image_get_bootables_size(fit);
+	free(fit);
 	if (*size == 0) {
 		FIT_I("No bootable image\n");
 		return NULL;
@@ -451,18 +461,25 @@ ulong fit_image_init_resource(struct blk_desc *dev_desc)
 		return -EAGAIN;
 
 	ret = fdt_image_get_offset_size(fit, FIT_MULTI_PROP, &offset, &size);
-	if (ret)
+	if (ret) {
+		free(fit);
 		return -EINVAL;
+	}
 
 	buf = memalign(ARCH_DMA_MINALIGN, ALIGN(size, dev_desc->blksz));
-	if (!buf)
+	if (!buf) {
+		free(fit);
 		return -ENOMEM;
+	}
 
 	printf("RESC: '%s', blk@0x%08lx\n", part.name,
 	       part.start + ((FIT_ALIGN(fdt_totalsize(fit)) + offset) / dev_desc->blksz));
 	ret = fit_image_load_one(fit, dev_desc, &part, FIT_MULTI_PROP, buf, 1);
-	if (ret)
+	if (ret) {
+		free(buf);
+		free(fit);
 		return ret;
+	}
 
 	ret = resource_setup_ram_list(dev_desc, buf);
 	if (ret) {
